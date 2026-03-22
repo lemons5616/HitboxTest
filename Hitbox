@@ -14,7 +14,108 @@ local minSize = 1
 local maxSize = 10
 local currentSize = 3
 
--- GUI
+-- TRACKING: guarda el estado aplicado por jugador
+local appliedState = {}
+-- { [plr.UserId] = { size=N, seatFix=bool, wallCheck=bool, visible=bool } }
+
+local function getExpectedState(char)
+    local head = char:FindFirstChild("Head")
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not head or not humanoid then return nil end
+
+    local seated = seatFix and humanoid.SeatPart ~= nil
+    local visible = not wallCheck or (function()
+        local origin = camera.CFrame.Position
+        local direction = head.Position - origin
+        local params = RaycastParams.new()
+        params.FilterDescendantsInstances = {player.Character}
+        params.FilterType = Enum.RaycastFilterType.Blacklist
+        local result = workspace:Raycast(origin, direction, params)
+        return result and result.Instance:IsDescendantOf(head.Parent)
+    end)()
+
+    return {
+        size = currentSize,
+        seated = seated,
+        visible = visible,
+        enabled = enabled,
+    }
+end
+
+local function statesEqual(a, b)
+    if not a or not b then return false end
+    return a.size == b.size
+        and a.seated == b.seated
+        and a.visible == b.visible
+        and a.enabled == b.enabled
+end
+
+local function applyHead(char, plr)
+    local head = char:FindFirstChild("Head")
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not head or not humanoid then return end
+
+    local newState = getExpectedState(char)
+    if not newState then return end
+
+    -- Si el estado no cambió, no hacer nada
+    if statesEqual(appliedState[plr.UserId], newState) then return end
+
+    -- Aplicar cambios
+    if not newState.enabled then
+        head.Size = Vector3.new(2, 1, 1)
+        head.Transparency = 0
+        head.Material = Enum.Material.SmoothPlastic
+        head.CanCollide = true
+    elseif newState.seated or not newState.visible then
+        head.Size = Vector3.new(2, 1, 1)
+        head.Transparency = 0
+        head.Material = Enum.Material.SmoothPlastic
+        head.CanCollide = true
+    else
+        head.Size = Vector3.new(currentSize, currentSize, currentSize)
+        head.Transparency = 0.3
+        head.Material = Enum.Material.Neon
+        head.CanCollide = false
+    end
+
+    appliedState[plr.UserId] = newState
+end
+
+-- Limpiar estado cuando el jugador sale
+Players.PlayerRemoving:Connect(function(plr)
+    appliedState[plr.UserId] = nil
+end)
+
+-- Limpiar estado cuando el personaje reaparece (respawn)
+Players.PlayerAdded:Connect(function(plr)
+    plr.CharacterAdded:Connect(function()
+        appliedState[plr.UserId] = nil
+    end)
+end)
+-- También para jugadores que ya están en el juego
+for _, plr in pairs(Players:GetPlayers()) do
+    plr.CharacterAdded:Connect(function()
+        appliedState[plr.UserId] = nil
+    end)
+end
+
+-- LOOP (ahora liviano: solo actúa si algo cambió)
+RunService.RenderStepped:Connect(function()
+    for _, plr in pairs(Players:GetPlayers()) do
+        if plr ~= player and plr.Character then
+            applyHead(plr.Character, plr)
+        end
+    end
+end)
+
+-- Al cambiar toggles/slider, resetear estados para forzar re-aplicación
+local function resetStates()
+    appliedState = {}
+end
+
+-- ============ GUI (igual que antes) ============
+
 local gui = Instance.new("ScreenGui", player:WaitForChild("PlayerGui"))
 gui.Name = "HitboxGUI"
 
@@ -31,7 +132,6 @@ local stroke = Instance.new("UIStroke", main)
 stroke.Color = Color3.fromRGB(0,170,255)
 stroke.Transparency = 0.5
 
--- TITLE
 local title = Instance.new("TextLabel", main)
 title.Size = UDim2.new(1,0,0,22)
 title.BackgroundTransparency = 1
@@ -40,26 +140,24 @@ title.TextColor3 = Color3.fromRGB(240,240,240)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 14
 
--- TOGGLE CREATOR
 local function createToggle(name, y)
-	local btn = Instance.new("TextButton", main)
-	btn.Size = UDim2.new(1, -20, 0, 22)
-	btn.Position = UDim2.new(0, 10, 0, y)
-	btn.BackgroundTransparency = 0.9
-	btn.BackgroundColor3 = Color3.fromRGB(255,255,255)
-	btn.TextColor3 = Color3.fromRGB(220,220,220)
-	btn.Font = Enum.Font.Gotham
-	btn.TextSize = 12
-	btn.Text = name..": OFF"
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0,6)
-	return btn
+    local btn = Instance.new("TextButton", main)
+    btn.Size = UDim2.new(1, -20, 0, 22)
+    btn.Position = UDim2.new(0, 10, 0, y)
+    btn.BackgroundTransparency = 0.9
+    btn.BackgroundColor3 = Color3.fromRGB(255,255,255)
+    btn.TextColor3 = Color3.fromRGB(220,220,220)
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 12
+    btn.Text = name..": OFF"
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0,6)
+    return btn
 end
 
 local toggle = createToggle("Hitbox", 28)
 local seatBtn = createToggle("SeatFix", 52)
 local wallBtn = createToggle("WallCheck", 76)
 
--- SLIDER
 local sliderFrame = Instance.new("Frame", main)
 sliderFrame.Size = UDim2.new(1, -20, 0, 40)
 sliderFrame.Position = UDim2.new(0, 10, 0, 105)
@@ -67,7 +165,6 @@ sliderFrame.BackgroundTransparency = 1
 
 local valueLabel = Instance.new("TextLabel", sliderFrame)
 valueLabel.Size = UDim2.new(1,0,0,14)
-valueLabel.Position = UDim2.new(0,0,0,0)
 valueLabel.BackgroundTransparency = 1
 valueLabel.TextColor3 = Color3.fromRGB(230,230,230)
 valueLabel.Font = Enum.Font.Gotham
@@ -93,102 +190,56 @@ knob.Text = ""
 knob.BackgroundColor3 = Color3.fromRGB(255,255,255)
 Instance.new("UICorner", knob)
 
--- FUNCIONES
-local function isVisible(part)
-	if not wallCheck then return true end
-
-	local origin = camera.CFrame.Position
-	local direction = (part.Position - origin)
-
-	local params = RaycastParams.new()
-	params.FilterDescendantsInstances = {player.Character}
-	params.FilterType = Enum.RaycastFilterType.Blacklist
-
-	local result = workspace:Raycast(origin, direction, params)
-	return result and result.Instance:IsDescendantOf(part.Parent)
-end
-
-local function applyHead(char)
-	local head = char:FindFirstChild("Head")
-	local humanoid = char:FindFirstChildOfClass("Humanoid")
-	if not head or not humanoid then return end
-
-	-- SeatFix
-	if seatFix and humanoid.SeatPart then
-		head.Size = Vector3.new(2,1,1)
-		return
-	end
-
-	-- WallCheck
-	if not isVisible(head) then
-		head.Size = Vector3.new(2,1,1)
-		return
-	end
-
-	head.Size = Vector3.new(currentSize, currentSize, currentSize)
-	head.Transparency = 0.3
-	head.Material = Enum.Material.Neon
-	head.CanCollide = false
-end
-
--- LOOP
-RunService.RenderStepped:Connect(function()
-	if not enabled then return end
-
-	for _, plr in pairs(Players:GetPlayers()) do
-		if plr ~= player and plr.Character then
-			applyHead(plr.Character)
-		end
-	end
-end)
-
 -- TOGGLES
 toggle.MouseButton1Click:Connect(function()
-	enabled = not enabled
-	toggle.Text = "Hitbox: "..(enabled and "ON" or "OFF")
+    enabled = not enabled
+    toggle.Text = "Hitbox: "..(enabled and "ON" or "OFF")
+    resetStates()
 end)
 
 seatBtn.MouseButton1Click:Connect(function()
-	seatFix = not seatFix
-	seatBtn.Text = "SeatFix: "..(seatFix and "ON" or "OFF")
+    seatFix = not seatFix
+    seatBtn.Text = "SeatFix: "..(seatFix and "ON" or "OFF")
+    resetStates()
 end)
 
 wallBtn.MouseButton1Click:Connect(function()
-	wallCheck = not wallCheck
-	wallBtn.Text = "WallCheck: "..(wallCheck and "ON" or "OFF")
+    wallCheck = not wallCheck
+    wallBtn.Text = "WallCheck: "..(wallCheck and "ON" or "OFF")
+    resetStates()
 end)
 
 -- SLIDER
 local dragging = false
 
 local function setSlider(x)
-	local percent = math.clamp((x - bar.AbsolutePosition.X)/bar.AbsoluteSize.X,0,1)
-	fill.Size = UDim2.new(percent,0,1,0)
-	knob.Position = UDim2.new(percent,-6,0.5,-6)
-
-	currentSize = math.floor(minSize + (maxSize-minSize)*percent)
-	valueLabel.Text = "Size: "..currentSize
+    local percent = math.clamp((x - bar.AbsolutePosition.X)/bar.AbsoluteSize.X, 0, 1)
+    fill.Size = UDim2.new(percent, 0, 1, 0)
+    knob.Position = UDim2.new(percent, -6, 0.5, -6)
+    currentSize = math.floor(minSize + (maxSize - minSize) * percent)
+    valueLabel.Text = "Size: "..currentSize
+    resetStates()
 end
 
 knob.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 
-		or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = true
-	end
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+    end
 end)
 
 UIS.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 
-		or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = false
-	end
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
 end)
 
 UIS.InputChanged:Connect(function(input)
-	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement 
-		or input.UserInputType == Enum.UserInputType.Touch) then
-		setSlider(input.Position.X)
-	end
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch) then
+        setSlider(input.Position.X)
+    end
 end)
 
 -- DRAG GUI
@@ -196,30 +247,30 @@ local draggingGui = false
 local dragStart, startPos
 
 main.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 
-		or input.UserInputType == Enum.UserInputType.Touch then
-		draggingGui = true
-		dragStart = input.Position
-		startPos = main.Position
-	end
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        draggingGui = true
+        dragStart = input.Position
+        startPos = main.Position
+    end
 end)
 
 UIS.InputChanged:Connect(function(input)
-	if draggingGui and (input.UserInputType == Enum.UserInputType.MouseMovement 
-		or input.UserInputType == Enum.UserInputType.Touch) then
-		local delta = input.Position - dragStart
-		main.Position = UDim2.new(
-			startPos.X.Scale,
-			startPos.X.Offset + delta.X,
-			startPos.Y.Scale,
-			startPos.Y.Offset + delta.Y
-		)
-	end
+    if draggingGui and (input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - dragStart
+        main.Position = UDim2.new(
+            startPos.X.Scale,
+            startPos.X.Offset + delta.X,
+            startPos.Y.Scale,
+            startPos.Y.Offset + delta.Y
+        )
+    end
 end)
 
 UIS.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 
-		or input.UserInputType == Enum.UserInputType.Touch then
-		draggingGui = false
-	end
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        draggingGui = false
+    end
 end)
